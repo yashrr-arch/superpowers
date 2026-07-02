@@ -70,7 +70,14 @@ export const SuperpowersPlugin = async ({ client, directory }) => {
       return null;
     }
 
-    const fullContent = fs.readFileSync(skillPath, 'utf8');
+    let fullContent;
+    try {
+      fullContent = fs.readFileSync(skillPath, 'utf8');
+    } catch (err) {
+      console.error(`[superpowers] Failed to read ${skillPath}: ${err.message}`);
+      _bootstrapCache = null;
+      return null;
+    }
     const { content } = extractAndStripFrontmatter(fullContent);
 
     const toolMapping = `**Tool Mapping for OpenCode:**
@@ -101,6 +108,7 @@ ${toolMapping}
     // This works because Config.get() returns a cached singleton — modifications
     // here are visible when skills are lazily discovered later.
     config: async (config) => {
+      if (!config || typeof config !== 'object') return;
       config.skills = config.skills || {};
       config.skills.paths = config.skills.paths || [];
       if (!config.skills.paths.includes(superpowersSkillsDir)) {
@@ -118,18 +126,22 @@ ${toolMapping}
     // arrays may need injection again, so getBootstrapContent() must not do
     // repeated disk work.
     'experimental.chat.messages.transform': async (_input, output) => {
-      const bootstrap = getBootstrapContent();
-      if (!bootstrap || !output.messages.length) return;
-      const firstUser = output.messages.find(m => m.info.role === 'user');
-      if (!firstUser || !firstUser.parts.length) return;
+      try {
+        const bootstrap = getBootstrapContent();
+        if (!bootstrap || !output?.messages?.length) return;
+        const firstUser = output.messages.find(m => m.info?.role === 'user');
+        if (!firstUser?.parts?.length) return;
 
-      // Guard: skip if first user message already contains bootstrap.
-      // This prevents double injection when OpenCode passes an already
-      // transformed in-memory message array through the hook again.
-      if (firstUser.parts.some(p => p.type === 'text' && p.text.includes('EXTREMELY_IMPORTANT'))) return;
+        // Guard: skip if first user message already contains bootstrap.
+        // This prevents double injection when OpenCode passes an already
+        // transformed in-memory message array through the hook again.
+        if (firstUser.parts.some(p => p.type === 'text' && p.text.includes('EXTREMELY_IMPORTANT'))) return;
 
-      const ref = firstUser.parts[0];
-      firstUser.parts.unshift({ ...ref, type: 'text', text: bootstrap });
+        const ref = firstUser.parts[0];
+        firstUser.parts.unshift({ ...ref, type: 'text', text: bootstrap });
+      } catch (err) {
+        console.error(`[superpowers] Transform hook failed: ${err.message}`);
+      }
     }
   };
 };
