@@ -81,6 +81,8 @@ const CONTENT_DIR = path.join(SESSION_DIR, 'content');
 const STATE_DIR = path.join(SESSION_DIR, 'state');
 let ownerPid = process.env.BRAINSTORM_OWNER_PID ? Number(process.env.BRAINSTORM_OWNER_PID) : null;
 
+const MAX_WS_MESSAGE_BYTES = 1 * 1024 * 1024; // 1 MB
+
 const MIME_TYPES = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript',
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg',
@@ -126,6 +128,16 @@ function getNewestScreen() {
 
 // ========== HTTP Request Handler ==========
 
+const CSP_HEADER = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'";
+
+function securityHeaders() {
+  return {
+    'Content-Security-Policy': CSP_HEADER,
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY'
+  };
+}
+
 function handleRequest(req, res) {
   touchActivity();
   if (req.method === 'GET' && req.url === '/') {
@@ -140,11 +152,18 @@ function handleRequest(req, res) {
       html += helperInjection;
     }
 
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...securityHeaders() });
     res.end(html);
   } else if (req.method === 'GET' && req.url.startsWith('/files/')) {
-    const fileName = req.url.slice(7);
-    const filePath = path.join(CONTENT_DIR, path.basename(fileName));
+    const fileName = decodeURIComponent(req.url.slice(7));
+    const baseName = path.basename(fileName);
+    const filePath = path.join(CONTENT_DIR, baseName);
+    const resolved = path.resolve(filePath);
+    if (!resolved.startsWith(path.resolve(CONTENT_DIR) + path.sep) && resolved !== path.resolve(CONTENT_DIR)) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
     if (!fs.existsSync(filePath)) {
       res.writeHead(404);
       res.end('Not found');
@@ -152,7 +171,7 @@ function handleRequest(req, res) {
     }
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': contentType });
+    res.writeHead(200, { 'Content-Type': contentType, ...securityHeaders() });
     res.end(fs.readFileSync(filePath));
   } else {
     res.writeHead(404);
@@ -164,7 +183,24 @@ function handleRequest(req, res) {
 
 const clients = new Set();
 
+function isAllowedOrigin(req) {
+  const origin = req.headers['origin'];
+  if (!origin) return true; // non-browser clients (curl, agents) omit Origin
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === URL_HOST;
+  } catch (e) {
+    return false;
+  }
+}
+
 function handleUpgrade(req, socket) {
+  if (!isAllowedOrigin(req)) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    socket.destroy();
+    return;
+  }
   const key = req.headers['sec-websocket-key'];
   if (!key) { socket.destroy(); return; }
 
@@ -181,6 +217,13 @@ function handleUpgrade(req, socket) {
 
   socket.on('data', (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
+    if (buffer.length > MAX_WS_MESSAGE_BYTES) {
+      const closeBuf = Buffer.alloc(2);
+      closeBuf.writeUInt16BE(1009); // 1009 = message too big
+      socket.end(encodeFrame(OPCODES.CLOSE, closeBuf));
+      clients.delete(socket);
+      return;
+    }
     while (buffer.length > 0) {
       let result;
       try {
