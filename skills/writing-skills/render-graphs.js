@@ -165,4 +165,8 @@ function main() {
   console.log(`\nOutput: ${outputDir}/`);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { extractDotBlocks, extractGraphBody, combineGraphs };
