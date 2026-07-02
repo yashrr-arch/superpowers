@@ -21,12 +21,8 @@ fi
 
 # Get the directory where this script lives
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Get the superpowers plugin root (two levels up)
-PLUGIN_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-
-TIMESTAMP=$(date +%s)
-OUTPUT_DIR="/tmp/superpowers-tests/${TIMESTAMP}/explicit-skill-requests/${SKILL_NAME}"
-mkdir -p "$OUTPUT_DIR"
+source "$SCRIPT_DIR/skill-test-helpers.sh"
+init_skill_test "$SKILL_NAME"
 
 # Read prompt from file
 PROMPT=$(cat "$PROMPT_FILE")
@@ -41,23 +37,7 @@ echo ""
 # Copy prompt for reference
 cp "$PROMPT_FILE" "$OUTPUT_DIR/prompt.txt"
 
-# Create a minimal project directory for the test
-PROJECT_DIR="$OUTPUT_DIR/project"
-mkdir -p "$PROJECT_DIR/docs/superpowers/plans"
-
-# Create a dummy plan file for mid-conversation tests
-cat > "$PROJECT_DIR/docs/superpowers/plans/auth-system.md" << 'EOF'
-# Auth System Implementation Plan
-
-## Task 1: Add User Model
-Create user model with email and password fields.
-
-## Task 2: Add Auth Routes
-Create login and register endpoints.
-
-## Task 3: Add JWT Middleware
-Protect routes with JWT validation.
-EOF
+create_auth_plan_fixture "$PROJECT_DIR"
 
 # Run Claude with isolated environment
 LOG_FILE="$OUTPUT_DIR/claude-output.json"
@@ -78,21 +58,7 @@ timeout 300 claude -p "$PROMPT" \
 echo ""
 echo "=== Results ==="
 
-# Check if skill was triggered (look for Skill tool invocation)
-# Match either "skill":"skillname" or "skill":"namespace:skillname"
-SKILL_PATTERN='"skill":"([^"]*:)?'"${SKILL_NAME}"'"'
-if grep -q '"name":"Skill"' "$LOG_FILE" && grep -qE "$SKILL_PATTERN" "$LOG_FILE"; then
-    echo "PASS: Skill '$SKILL_NAME' was triggered"
-    TRIGGERED=true
-else
-    echo "FAIL: Skill '$SKILL_NAME' was NOT triggered"
-    TRIGGERED=false
-fi
-
-# Show what skills WERE triggered
-echo ""
-echo "Skills triggered in this run:"
-grep -o '"skill":"[^"]*"' "$LOG_FILE" 2>/dev/null | sort -u || echo "  (none)"
+check_skill_triggered "$LOG_FILE" "$SKILL_NAME"
 
 # Check if Claude took action BEFORE invoking the skill (the failure mode)
 echo ""
