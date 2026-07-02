@@ -8,15 +8,9 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLUGIN_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-
-TIMESTAMP=$(date +%s)
-OUTPUT_DIR="/tmp/superpowers-tests/${TIMESTAMP}/explicit-skill-requests/multiturn"
-mkdir -p "$OUTPUT_DIR"
-
-# Create project directory (conversation is cwd-based)
-PROJECT_DIR="$OUTPUT_DIR/project"
-mkdir -p "$PROJECT_DIR/docs/superpowers/plans"
+source "$SCRIPT_DIR/skill-test-helpers.sh"
+init_skill_test "multiturn"
+create_auth_plan_fixture "$PROJECT_DIR"
 
 echo "=== Multi-Turn Explicit Skill Request Test ==="
 echo "Output dir: $OUTPUT_DIR"
@@ -25,23 +19,6 @@ echo "Plugin dir: $PLUGIN_DIR"
 echo ""
 
 cd "$PROJECT_DIR"
-
-# Create a dummy plan file
-cat > "$PROJECT_DIR/docs/superpowers/plans/auth-system.md" << 'EOF'
-# Auth System Implementation Plan
-
-## Task 1: Add User Model
-Create user model with email and password fields.
-
-## Task 2: Add Auth Routes
-Create login and register endpoints.
-
-## Task 3: Add JWT Middleware
-Protect routes with JWT validation.
-
-## Task 4: Write Tests
-Add comprehensive test coverage.
-EOF
 
 # Turn 1: Start a planning conversation
 echo ">>> Turn 1: Starting planning conversation..."
@@ -86,20 +63,7 @@ echo ""
 
 echo "=== Results ==="
 
-# Check if skill was triggered in Turn 3
-SKILL_PATTERN='"skill":"([^"]*:)?subagent-driven-development"'
-if grep -q '"name":"Skill"' "$TURN3_LOG" && grep -qE "$SKILL_PATTERN" "$TURN3_LOG"; then
-    echo "PASS: Skill 'subagent-driven-development' was triggered in Turn 3"
-    TRIGGERED=true
-else
-    echo "FAIL: Skill 'subagent-driven-development' was NOT triggered in Turn 3"
-    TRIGGERED=false
-fi
-
-# Show what skills were triggered
-echo ""
-echo "Skills triggered in Turn 3:"
-grep -o '"skill":"[^"]*"' "$TURN3_LOG" 2>/dev/null | sort -u || echo "  (none)"
+check_skill_triggered "$TURN3_LOG" "subagent-driven-development"
 
 # Check for premature action in Turn 3
 echo ""
@@ -118,23 +82,12 @@ if [ -n "$FIRST_SKILL_LINE" ]; then
     fi
 else
     echo "WARNING: No Skill invocation found in Turn 3"
-    # Show what WAS invoked
     echo ""
     echo "Tools invoked in Turn 3:"
     grep '"type":"tool_use"' "$TURN3_LOG" | grep -o '"name":"[^"]*"' | head -10 || echo "  (none)"
 fi
 
-# Show Turn 3 assistant response
-echo ""
-echo "Turn 3 first assistant response (truncated):"
-grep '"type":"assistant"' "$TURN3_LOG" | head -1 | jq -r '.message.content[0].text // .message.content' 2>/dev/null | head -c 500 || echo "  (could not extract)"
-
-echo ""
-echo "Logs:"
-echo "  Turn 1: $TURN1_LOG"
-echo "  Turn 2: $TURN2_LOG"
-echo "  Turn 3: $TURN3_LOG"
-echo "Timestamp: $TIMESTAMP"
+print_skill_test_results "$TURN3_LOG" "$OUTPUT_DIR"
 
 if [ "$TRIGGERED" = "true" ]; then
     exit 0

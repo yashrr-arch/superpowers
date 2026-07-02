@@ -191,6 +191,18 @@ EOF
     echo "$plan_file"
 }
 
+# Find the most recent Claude session transcript for a test project.
+# Claude normalizes the cwd by replacing every non-alphanumeric char with "-".
+# Usage: session_file=$(find_session_transcript "$test_project_dir")
+find_session_transcript() {
+    local test_project="$1"
+    local real_path
+    real_path=$(cd "$test_project" && pwd -P)
+    local session_dir="$HOME/.claude/projects/$(echo "$real_path" | sed 's|[^a-zA-Z0-9]|-|g')"
+    # `|| true` prevents pipefail killing the script if ls gets SIGPIPE'd by head.
+    ls -t "$session_dir"/*.jsonl 2>/dev/null | head -1 || true
+}
+
 # Export functions for use in tests
 export -f run_claude
 export -f assert_contains
@@ -200,3 +212,4 @@ export -f assert_order
 export -f create_test_project
 export -f cleanup_test_project
 export -f create_test_plan
+export -f find_session_transcript

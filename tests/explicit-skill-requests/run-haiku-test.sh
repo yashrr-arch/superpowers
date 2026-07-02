@@ -5,14 +5,9 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLUGIN_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-
-TIMESTAMP=$(date +%s)
-OUTPUT_DIR="/tmp/superpowers-tests/${TIMESTAMP}/explicit-skill-requests/haiku"
-mkdir -p "$OUTPUT_DIR"
-
-PROJECT_DIR="$OUTPUT_DIR/project"
-mkdir -p "$PROJECT_DIR/docs/superpowers/plans"
+source "$SCRIPT_DIR/skill-test-helpers.sh"
+init_skill_test "haiku"
+create_auth_plan_fixture "$PROJECT_DIR"
 mkdir -p "$PROJECT_DIR/.claude"
 
 echo "=== Haiku Model Test with User CLAUDE.md ==="
@@ -29,23 +24,6 @@ if [ -f "$HOME/.claude/CLAUDE.md" ]; then
 else
     echo "No user CLAUDE.md found, proceeding without"
 fi
-
-# Create a dummy plan file
-cat > "$PROJECT_DIR/docs/superpowers/plans/auth-system.md" << 'EOF'
-# Auth System Implementation Plan
-
-## Task 1: Add User Model
-Create user model with email and password fields.
-
-## Task 2: Add Auth Routes
-Create login and register endpoints.
-
-## Task 3: Add JWT Middleware
-Protect routes with JWT validation.
-
-## Task 4: Write Tests
-Add comprehensive test coverage.
-EOF
 
 echo ""
 
@@ -112,30 +90,15 @@ echo ""
 
 echo "=== Results (Haiku) ==="
 
-# Check final turn
-SKILL_PATTERN='"skill":"([^"]*:)?subagent-driven-development"'
-if grep -q '"name":"Skill"' "$FINAL_LOG" && grep -qE "$SKILL_PATTERN" "$FINAL_LOG"; then
-    echo "PASS: Skill was triggered"
-    TRIGGERED=true
-else
-    echo "FAIL: Skill was NOT triggered"
-    TRIGGERED=false
+check_skill_triggered "$FINAL_LOG" "subagent-driven-development"
 
+if [ "$TRIGGERED" = "false" ]; then
     echo ""
     echo "Tools invoked in final turn:"
     grep '"type":"tool_use"' "$FINAL_LOG" | grep -o '"name":"[^"]*"' | head -10 || echo "  (none)"
 fi
 
-echo ""
-echo "Skills triggered:"
-grep -o '"skill":"[^"]*"' "$FINAL_LOG" 2>/dev/null | sort -u || echo "  (none)"
-
-echo ""
-echo "Final turn response (first 500 chars):"
-grep '"type":"assistant"' "$FINAL_LOG" | head -1 | jq -r '.message.content[0].text // .message.content' 2>/dev/null | head -c 500 || echo "  (could not extract)"
-
-echo ""
-echo "Logs in: $OUTPUT_DIR"
+print_skill_test_results "$FINAL_LOG" "$OUTPUT_DIR"
 
 if [ "$TRIGGERED" = "true" ]; then
     exit 0
